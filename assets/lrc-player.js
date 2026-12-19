@@ -37,6 +37,167 @@
     });
   }
 
+  /* ---------- B站视频音源控制 ---------- */
+  function biliPayloads(command) {
+    var play = 'play' === command;
+    var type = play ? 'play' : 'pause';
+    var yfunc = play ? 'playVideo' : 'pauseVideo';
+    var eventType = play ? 'set-play' : 'set-pause';
+    return [
+      { type: type },
+      JSON.stringify({ type: type }),
+      { action: type },
+      JSON.stringify({ action: type }),
+      JSON.stringify({ event: 'command', func: yfunc, args: '' }),
+      JSON.stringify({ eventType: eventType }),
+      'setPlayer-' + JSON.stringify({ type: 'play', value: play })
+    ];
+  }
+
+  function postToBili(iframe, command) {
+    if (!iframe || !iframe.contentWindow || !iframe.src || iframe.src.indexOf('player.bilibili.com') === -1) { return; }
+    var target = 'https://player.bilibili.com';
+    var payloads = biliPayloads(command);
+    function send() {
+      payloads.forEach(function (payload) {
+        try {
+          iframe.contentWindow.postMessage(payload, target);
+        } catch (error) {
+          // 忽略 B站播放器未响应某些消息格式。
+        }
+      });
+    }
+    send();
+    setTimeout(send, 400);
+    setTimeout(send, 1200);
+  }
+
+  function bindBiliController(element) {
+    if (element._gfBiliMedia) { return element._gfBiliMedia; }
+
+    var iframe = element.querySelector('iframe');
+    var frame = element.querySelector('.gf-bili-frame');
+    var playButton = element.querySelector('.gf-bili-play');
+    var resetButton = element.querySelector('.gf-bili-reset');
+    var viewButton = element.querySelector('.gf-bili-view');
+    var baseSrc = element.getAttribute('data-base-src') || (iframe ? iframe.src : '');
+
+    var time = 0;
+    var paused = true;
+    var last = Date.now();
+    var timer = null;
+    var seekTimer = null;
+    var listeners = {};
+
+    var media = { paused: true };
+
+    function emit(type) {
+      (listeners[type] || []).forEach(function (handler) { handler(); });
+    }
+
+    function targetSrc(autoplay) {
+      var src = baseSrc.replace(/([?&]autoplay=)[01]/, '$1' + (autoplay ? '1' : '0'));
+      src = src.replace(/([?&]t=)\d+/, '$1' + Math.floor(time));
+      if (src.indexOf('t=') === -1) {
+        src += (src.indexOf('?') === -1 ? '?' : '&') + 't=' + Math.floor(time);
+      }
+      return src;
+    }
+
+    function reload() {
+      if (!iframe) { return; }
+      iframe.src = targetSrc(!paused);
+    }
+
+    Object.defineProperty(media, 'currentTime', {
+      get: function () { return time; },
+      set: function (value) {
+        var next = Math.max(0, parseFloat(value) || 0);
+        if (Math.abs(next - time) < 0.05) { return; }
+        time = next;
+        last = Date.now();
+        if (seekTimer) { clearTimeout(seekTimer); }
+        seekTimer = setTimeout(function () {
+          if (paused) { reload(); }
+        }, 150);
+        emit('seeked');
+      }
+    });
+
+    media.addEventListener = function (type, handler) {
+      if (!listeners[type]) { listeners[type] = []; }
+      listeners[type].push(handler);
+    };
+
+    media.play = function () {
+      paused = false;
+      media.paused = false;
+      last = Date.now();
+      if (seekTimer) { clearTimeout(seekTimer); }
+      if (playButton) { playButton.textContent = '❚❚ 暂停'; }
+      reload();
+      postToBili(iframe, 'play');
+      if (timer) { clearInterval(timer); }
+      timer = setInterval(function () {
+        if (paused) { return; }
+        var now = Date.now();
+        time += (now - last) / 1000;
+        last = now;
+        emit('timeupdate');
+      }, 250);
+      emit('play');
+      return window.Promise ? Promise.resolve() : null;
+    };
+
+    media.pause = function () {
+      paused = true;
+      media.paused = true;
+      if (timer) { clearInterval(timer); timer = null; }
+      if (playButton) { playButton.textContent = '▶ 播放'; }
+      postToBili(iframe, 'pause');
+      emit('pause');
+    };
+
+    if (playButton) {
+      playButton.addEventListener('click', function () {
+        if (paused) { media.play(); } else { media.pause(); }
+      });
+    }
+
+    if (resetButton) {
+      resetButton.addEventListener('click', function () {
+        time = 0;
+        last = Date.now();
+        if (paused) {
+          media.play();
+        } else {
+          reload();
+          emit('seeked');
+        }
+      });
+    }
+
+    if (viewButton && frame) {
+      viewButton.addEventListener('click', function () {
+        frame.hidden = !frame.hidden;
+        viewButton.textContent = frame.hidden ? '显示画面' : '隐藏画面';
+      });
+    }
+
+    element._gfBiliMedia = media;
+
+    if (element.getAttribute('data-auto') === '1') {
+      setTimeout(function () {
+        if (!element._gfBiliAutoTried) {
+          element._gfBiliAutoTried = true;
+          media.play();
+        }
+      }, 350);
+    }
+
+    return media;
+  }
+
   /* ---------- 歌词滚动同步 ---------- */
   function bindSync(block) {
     if (block.dataset.syncBound) { return; }
@@ -46,8 +207,10 @@
     if (!lines.length) { return; }
 
     var scope = block.closest('[data-gf-song]') || block.closest('.gf-entry') || document;
+    var biliElement = scope.querySelector('[data-gf-bili]');
+    var biliMedia = biliElement ? bindBiliController(biliElement) : null;
     var localAudio = scope.querySelector('[data-gf-audio] audio, .gf-audio audio') || scope.querySelector('audio');
-    var audio = localAudio || document.querySelector('.gf-audio audio, .gf-entry audio');
+    var audio = localAudio || biliMedia || document.querySelector('.gf-audio audio, .gf-entry audio');
     var body = block.querySelector('.gf-lyrics-body');
     var timeButton = block.querySelector('.gf-lyrics-toggle');
 
@@ -103,8 +266,8 @@
   }
 
   function init() {
-    var blocks = document.querySelectorAll('.gf-lyrics');
-    Array.prototype.forEach.call(blocks, function (block) {
+    Array.prototype.forEach.call(document.querySelectorAll('[data-gf-bili]'), bindBiliController);
+    Array.prototype.forEach.call(document.querySelectorAll('.gf-lyrics'), function (block) {
       bindDownload(block);
       bindSync(block);
     });

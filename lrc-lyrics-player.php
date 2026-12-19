@@ -3,7 +3,7 @@
  * Plugin Name:       LRC 歌词与试听
  * Plugin URI:        https://github.com/thriken/lrc-lyrics-player
  * Description:       提供 [lrc] / [mp3] / [wy] 短代码：歌词与试听同步显示，并保留 LRC 文件下载。已移除旧的 [lrc_player] 短代码。
- * Version:           1.0r24
+ * Version:           2.5.0
  * Requires at least: 5.6
  * Requires PHP:      7.4
  * Author:            thriken
@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'LRC_PLAYER_VERSION', '2.3.0' );
+define( 'LRC_PLAYER_VERSION', '2.5.0' );
 define( 'LRC_PLAYER_URL', plugin_dir_url( __FILE__ ) );
 
 /* ---------------------------------------------------------------
@@ -54,6 +54,84 @@ function lrc_player_is_audio_url( $url ) {
 
 function lrc_player_netease_url( $id ) {
 	return 'https://music.163.com/song/media/outer/url?id=' . absint( $id ) . '.mp3';
+}
+
+function lrc_player_parse_bili_id( $value ) {
+	$value = trim( (string) $value );
+	if ( preg_match( '/(?:www\.)?bilibili\.com\/video\/(BV[0-9A-Za-z]{10})/i', $value, $m ) ) {
+		return $m[1];
+	}
+	if ( preg_match( '/[?&]bvid=(BV[0-9A-Za-z]{10})/i', $value, $m ) ) {
+		return $m[1];
+	}
+	if ( preg_match( '/^BV[0-9A-Za-z]{10}$/i', $value ) ) {
+		return $value;
+	}
+	if ( preg_match( '/(?:^|[?&\/])av(\d+)/i', $value, $m ) ) {
+		return 'av' . absint( $m[1] );
+	}
+	return '';
+}
+
+function lrc_player_bili_src( $id, $page = 1, $t = 0, $auto = false ) {
+	$query = array(
+		'page'         => max( 1, absint( $page ) ),
+		'danmaku'      => 0,
+		'autoplay'     => $auto ? 1 : 0,
+		'high_quality' => 1,
+		'refer'        => 0,
+	);
+	if ( 0 === stripos( $id, 'av' ) ) {
+		$query['aid'] = absint( substr( $id, 2 ) );
+	} else {
+		$query['bvid'] = $id;
+	}
+	$t = max( 0, (float) $t );
+	if ( $t > 0 ) {
+		$query['t'] = (int) ceil( $t );
+	}
+	return 'https://player.bilibili.com/player.html?' . http_build_query( $query, '', '&' );
+}
+
+function lrc_player_bili_html( $id, $page = 1, $show = false, $auto = false ) {
+	$id = lrc_player_parse_bili_id( $id );
+	if ( '' === $id ) {
+		return '<p class="gf-lyrics-empty">请填写 B 站 BV 号或视频链接，例如：[bili]BV1xx411c7mD[/bili]</p>';
+	}
+
+	$page    = max( 1, absint( $page ) );
+	$show    = $show ? 1 : 0;
+	$auto    = $auto ? 1 : 0;
+	$src     = lrc_player_bili_src( $id, $page, 0, $auto );
+	$base    = lrc_player_bili_src( $id, $page, 0, false );
+	$note    = $show ? 'B站视频音源（画面已显示）' : 'B站视频音源（画面默认隐藏）';
+
+	$html = '<div class="gf-bili-audio" data-gf-bili data-bili-id="' . esc_attr( $id ) . '" data-page="' . $page
+		. '" data-show="' . $show . '" data-auto="' . $auto . '" data-base-src="' . esc_attr( $base ) . '">';
+	$html .= '<div class="gf-bili-controls">';
+	$html .= '<button type="button" class="gf-bili-play">▶ 播放</button>';
+	$html .= '<button type="button" class="gf-bili-reset">从头同步</button>';
+	$html .= '<button type="button" class="gf-bili-view">' . ( $show ? '隐藏画面' : '显示画面' ) . '</button>';
+	$html .= '<span class="gf-bili-status">' . esc_html( $note ) . '</span>';
+	$html .= '</div>';
+	$html .= '<div class="gf-bili-frame"' . ( $show ? '' : ' hidden' ) . '>';
+	$html .= '<iframe src="' . esc_url( $src ) . '" title="B站视频音源" scrolling="no" frameborder="0"'
+		. ' allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>';
+	$html .= '</div>';
+	$html .= '<div class="gf-audio-note">B站外链播放器未公开播放进度接口，歌词按本页同步时钟滚动；点歌词或“从头同步”会按 B站 t 参数重新定位。</div>';
+	$html .= '</div>';
+	return $html;
+}
+
+function lrc_player_find_bili_id( $content ) {
+	$content = (string) $content;
+	if ( preg_match( '/\[bili[^\]]*\]\s*([^\s\[\]]+)\s*\[\/bili\]/i', $content, $m ) ) {
+		$id = lrc_player_parse_bili_id( $m[1] );
+		if ( '' !== $id ) {
+			return $id;
+		}
+	}
+	return lrc_player_parse_bili_id( $content );
 }
 
 function lrc_player_global_autoplay() {
@@ -241,10 +319,32 @@ function lrc_player_wy_shortcode( $atts, $content = null ) {
 }
 add_shortcode( 'wy', 'lrc_player_wy_shortcode' );
 
+/* B站视频当音源：画面默认隐藏，可用 show=1 显示 */
+function lrc_player_bili_shortcode( $atts, $content = null ) {
+	$atts = shortcode_atts( array(
+		'page' => '1',
+		'show' => '0',
+		'auto' => '0',
+	), $atts, 'bili' );
+	$id = lrc_player_parse_bili_id( $content );
+	if ( '' === $id ) {
+		return '<p class="gf-lyrics-empty">请填写 B 站 BV 号，例如：[bili]BV1xx411c7mD[/bili]</p>';
+	}
+	return lrc_player_bili_html(
+		$id,
+		$atts['page'],
+		'1' === (string) $atts['show'],
+		'1' === (string) $atts['auto'] || lrc_player_global_autoplay()
+	);
+}
+add_shortcode( 'bili', 'lrc_player_bili_shortcode' );
+
 function lrc_player_lrc_shortcode( $atts, $content = null ) {
 	$atts = shortcode_atts( array(
 		'src'    => '',
 		'wy'     => '',
+		'bvid'   => '',
+		'show'   => '0',
 		'title'  => '',
 		'artist' => '',
 		'theme'  => 'gufeng',
@@ -259,20 +359,36 @@ function lrc_player_lrc_shortcode( $atts, $content = null ) {
 	$theme = strtolower( trim( (string) $atts['theme'] ) );
 	$theme = in_array( $theme, array( 'gufeng', 'light', 'dark' ), true ) ? $theme : 'gufeng';
 
-	$src  = trim( (string) $atts['src'] );
-	$wy   = absint( $atts['wy'] );
-	$note = '';
-	if ( $wy ) {
+	$src     = trim( (string) $atts['src'] );
+	$wy      = absint( $atts['wy'] );
+	$note    = '';
+	$bili_id = lrc_player_parse_bili_id( $atts['bvid'] );
+	if ( '' === $bili_id ) {
+		$bili_id = lrc_player_parse_bili_id( $src );
+	}
+	if ( '' !== $bili_id ) {
+		$src = '';
+	}
+
+	if ( $wy && '' === $bili_id ) {
 		$src  = lrc_player_netease_url( $wy );
 		$note = '试听资源来自网易云音乐 · <a href="' . esc_url( 'https://music.163.com/#/song?id=' . $wy )
 			. '" target="_blank" rel="noopener">打开原曲页面</a>';
-	} elseif ( '' === $src ) {
+	} elseif ( '' === $src && '' === $bili_id ) {
 		$post_content = function_exists( 'get_the_content' ) ? get_the_content() : '';
 		if ( function_exists( 'has_shortcode' )
+			&& has_shortcode( $post_content, 'bili' ) ) {
+			$src = ''; // 正文已有 [bili] 播放器，歌词与它联动
+		} elseif ( function_exists( 'has_shortcode' )
 			&& ( has_shortcode( $post_content, 'mp3' ) || has_shortcode( $post_content, 'wy' ) ) ) {
 			$src = ''; // 已有独立播放器，歌词与它联动，不再重复渲染
 		} else {
-			$src = lrc_player_find_audio_url( $post_content );
+			$found_bili = lrc_player_find_bili_id( $post_content );
+			if ( '' !== $found_bili ) {
+				$bili_id = $found_bili;
+			} else {
+				$src = lrc_player_find_audio_url( $post_content );
+			}
 		}
 	}
 
@@ -280,7 +396,14 @@ function lrc_player_lrc_shortcode( $atts, $content = null ) {
 	if ( '' !== trim( (string) $atts['title'] ) ) {
 		$html .= '<h3 class="gf-song-title">' . esc_html( $atts['title'] ) . '</h3>';
 	}
-	if ( '' !== $src ) {
+	if ( '' !== $bili_id ) {
+		$html .= lrc_player_bili_html(
+			$bili_id,
+			1,
+			'1' === (string) $atts['show'],
+			'1' === (string) $atts['auto'] || lrc_player_global_autoplay()
+		);
+	} elseif ( '' !== $src ) {
 		$html .= lrc_player_is_audio_url( $src )
 			? lrc_player_audio_html( $src, $note, '1' === (string) $atts['auto'] || lrc_player_global_autoplay() )
 			: lrc_player_listen_link_html( $src, '前往试听页面' );
@@ -310,8 +433,14 @@ function lrc_player_auto_audio_player( $content ) {
 	if ( is_admin() || is_feed() || ( ! is_single() && ! is_page() ) ) {
 		return $content;
 	}
-	if ( has_shortcode( $content, 'lrc' ) || has_shortcode( $content, 'mp3' ) || has_shortcode( $content, 'wy' ) ) {
+	if ( has_shortcode( $content, 'lrc' ) || has_shortcode( $content, 'mp3' )
+		|| has_shortcode( $content, 'wy' ) || has_shortcode( $content, 'bili' ) ) {
 		return $content;
+	}
+
+	$bili_id = lrc_player_find_bili_id( $content );
+	if ( '' !== $bili_id ) {
+		return $content . lrc_player_bili_html( $bili_id, 1, false, lrc_player_global_autoplay() );
 	}
 
 	$src = lrc_player_find_audio_url( $content );
