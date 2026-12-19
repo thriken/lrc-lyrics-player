@@ -54,10 +54,22 @@
     ];
   }
 
-  function postToBili(iframe, command) {
+  function biliSeekPayloads(time) {
+    var t = Math.max(0, parseFloat(time) || 0);
+    return [
+      { type: 'seek', value: t },
+      JSON.stringify({ type: 'seek', value: t }),
+      { action: 'seek', value: t },
+      JSON.stringify({ action: 'seek', value: t }),
+      JSON.stringify({ event: 'command', func: 'seekTo', args: [t, true] }),
+      JSON.stringify({ eventType: 'set-current-time', value: { seconds: t } }),
+      'setPlayer-' + JSON.stringify({ type: 'seek', value: t })
+    ];
+  }
+
+  function postBiliMessages(iframe, payloads) {
     if (!iframe || !iframe.contentWindow || !iframe.src || iframe.src.indexOf('player.bilibili.com') === -1) { return; }
     var target = 'https://player.bilibili.com';
-    var payloads = biliPayloads(command);
     function send() {
       payloads.forEach(function (payload) {
         try {
@@ -70,6 +82,11 @@
     send();
     setTimeout(send, 400);
     setTimeout(send, 1200);
+    setTimeout(send, 2500);
+  }
+
+  function postToBili(iframe, command) {
+    postBiliMessages(iframe, biliPayloads(command));
   }
 
   function bindBiliController(element) {
@@ -101,12 +118,30 @@
       if (src.indexOf('t=') === -1) {
         src += (src.indexOf('?') === -1 ? '?' : '&') + 't=' + Math.floor(time);
       }
+      src = src.replace(/([?&]gf_r=)[^&]*/, '');
+      src += (src.indexOf('?') === -1 ? '?' : '&') + 'gf_r=' + Date.now() + '_' + Math.floor(Math.random() * 1000000);
       return src;
     }
 
     function reload() {
-      if (!iframe) { return; }
-      iframe.src = targetSrc(!paused);
+      if (!frame) { return; }
+      var next = document.createElement('iframe');
+      next.title = 'B站视频音源';
+      next.scrolling = 'no';
+      next.setAttribute('frameborder', '0');
+      next.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture; fullscreen');
+      next.setAttribute('allowfullscreen', '');
+      next.addEventListener('load', function () {
+        postBiliMessages(next, biliSeekPayloads(time));
+        if (!paused) { postBiliMessages(next, biliPayloads('play')); }
+      });
+      next.src = targetSrc(!paused);
+      if (iframe && iframe.parentNode) {
+        iframe.parentNode.replaceChild(next, iframe);
+      } else {
+        frame.appendChild(next);
+      }
+      iframe = next;
     }
 
     Object.defineProperty(media, 'currentTime', {
@@ -118,7 +153,7 @@
         last = Date.now();
         if (seekTimer) { clearTimeout(seekTimer); }
         seekTimer = setTimeout(function () {
-          if (paused) { reload(); }
+          reload();
         }, 150);
         emit('seeked');
       }

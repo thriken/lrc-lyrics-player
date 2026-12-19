@@ -3,7 +3,7 @@
  * Plugin Name:       LRC 歌词与试听
  * Plugin URI:        https://github.com/thriken/lrc-lyrics-player
  * Description:       提供 [lrc] / [wy] / [bili] 短代码：歌词与试听同步显示，并保留 LRC 文件下载。
- * Version:           1.0.26
+ * Version:           1.0.27
  * Requires at least: 5.6
  * Requires PHP:      7.4
  * Author:            thriken
@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'LRC_PLAYER_VERSION', '1.0.26' );
+define( 'LRC_PLAYER_VERSION', '1.0.27' );
 define( 'LRC_PLAYER_URL', plugin_dir_url( __FILE__ ) );
 
 /* ---------------------------------------------------------------
@@ -118,7 +118,7 @@ function lrc_player_bili_html( $id, $page = 1, $show = false, $auto = false ) {
 	$html .= '<iframe src="' . esc_url( $src ) . '" title="B站视频音源" scrolling="no" frameborder="0"'
 		. ' allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>';
 	$html .= '</div>';
-	$html .= '<div class="gf-audio-note">B站外链播放器未公开播放进度接口，歌词按本页同步时钟滚动；点歌词或“从头同步”会按 B站 t 参数重新定位。</div>';
+	$html .= '<div class="gf-audio-note">B站外链播放器未公开播放进度接口，歌词按本页同步时钟滚动；点歌词或“从头同步”会重建播放器并发送 seek 指令。若仍从上次位置继续，请点“显示画面”手动拖回开头后再点“从头同步”。</div>';
 	$html .= '</div>';
 	return $html;
 }
