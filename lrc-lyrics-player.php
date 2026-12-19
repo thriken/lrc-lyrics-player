@@ -3,7 +3,7 @@
  * Plugin Name:       LRC 歌词与试听
  * Plugin URI:        https://github.com/thriken/lrc-lyrics-player
  * Description:       提供 [lrc] / [mp3] / [wy] 短代码：歌词与试听同步显示，并保留 LRC 文件下载。已移除旧的 [lrc_player] 短代码。
- * Version:           2.5.0
+ * Version:           1.0.25
  * Requires at least: 5.6
  * Requires PHP:      7.4
  * Author:            thriken
@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'LRC_PLAYER_VERSION', '2.5.0' );
+define( 'LRC_PLAYER_VERSION', '1.0.25' );
 define( 'LRC_PLAYER_URL', plugin_dir_url( __FILE__ ) );
 
 /* ---------------------------------------------------------------
@@ -359,36 +359,20 @@ function lrc_player_lrc_shortcode( $atts, $content = null ) {
 	$theme = strtolower( trim( (string) $atts['theme'] ) );
 	$theme = in_array( $theme, array( 'gufeng', 'light', 'dark' ), true ) ? $theme : 'gufeng';
 
-	$src     = trim( (string) $atts['src'] );
-	$wy      = absint( $atts['wy'] );
-	$note    = '';
-	$bili_id = lrc_player_parse_bili_id( $atts['bvid'] );
-	if ( '' === $bili_id ) {
-		$bili_id = lrc_player_parse_bili_id( $src );
-	}
-	if ( '' !== $bili_id ) {
-		$src = '';
-	}
-
-	if ( $wy && '' === $bili_id ) {
+	$src  = trim( (string) $atts['src'] );
+	$wy   = absint( $atts['wy'] );
+	$note = '';
+	if ( $wy ) {
 		$src  = lrc_player_netease_url( $wy );
 		$note = '试听资源来自网易云音乐 · <a href="' . esc_url( 'https://music.163.com/#/song?id=' . $wy )
 			. '" target="_blank" rel="noopener">打开原曲页面</a>';
-	} elseif ( '' === $src && '' === $bili_id ) {
+	} elseif ( '' === $src ) {
 		$post_content = function_exists( 'get_the_content' ) ? get_the_content() : '';
 		if ( function_exists( 'has_shortcode' )
-			&& has_shortcode( $post_content, 'bili' ) ) {
-			$src = ''; // 正文已有 [bili] 播放器，歌词与它联动
-		} elseif ( function_exists( 'has_shortcode' )
 			&& ( has_shortcode( $post_content, 'mp3' ) || has_shortcode( $post_content, 'wy' ) ) ) {
 			$src = ''; // 已有独立播放器，歌词与它联动，不再重复渲染
 		} else {
-			$found_bili = lrc_player_find_bili_id( $post_content );
-			if ( '' !== $found_bili ) {
-				$bili_id = $found_bili;
-			} else {
-				$src = lrc_player_find_audio_url( $post_content );
-			}
+			$src = lrc_player_find_audio_url( $post_content );
 		}
 	}
 
@@ -396,14 +380,7 @@ function lrc_player_lrc_shortcode( $atts, $content = null ) {
 	if ( '' !== trim( (string) $atts['title'] ) ) {
 		$html .= '<h3 class="gf-song-title">' . esc_html( $atts['title'] ) . '</h3>';
 	}
-	if ( '' !== $bili_id ) {
-		$html .= lrc_player_bili_html(
-			$bili_id,
-			1,
-			'1' === (string) $atts['show'],
-			'1' === (string) $atts['auto'] || lrc_player_global_autoplay()
-		);
-	} elseif ( '' !== $src ) {
+	if ( '' !== $src ) {
 		$html .= lrc_player_is_audio_url( $src )
 			? lrc_player_audio_html( $src, $note, '1' === (string) $atts['auto'] || lrc_player_global_autoplay() )
 			: lrc_player_listen_link_html( $src, '前往试听页面' );
@@ -433,14 +410,8 @@ function lrc_player_auto_audio_player( $content ) {
 	if ( is_admin() || is_feed() || ( ! is_single() && ! is_page() ) ) {
 		return $content;
 	}
-	if ( has_shortcode( $content, 'lrc' ) || has_shortcode( $content, 'mp3' )
-		|| has_shortcode( $content, 'wy' ) || has_shortcode( $content, 'bili' ) ) {
+	if ( has_shortcode( $content, 'lrc' ) || has_shortcode( $content, 'mp3' ) || has_shortcode( $content, 'wy' ) ) {
 		return $content;
-	}
-
-	$bili_id = lrc_player_find_bili_id( $content );
-	if ( '' !== $bili_id ) {
-		return $content . lrc_player_bili_html( $bili_id, 1, false, lrc_player_global_autoplay() );
 	}
 
 	$src = lrc_player_find_audio_url( $content );
