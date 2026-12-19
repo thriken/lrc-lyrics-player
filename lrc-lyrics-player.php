@@ -3,7 +3,7 @@
  * Plugin Name:       LRC 歌词与试听
  * Plugin URI:        https://github.com/thriken/lrc-lyrics-player
  * Description:       提供 [lrc] / [mp3] / [wy] 短代码：歌词与试听同步显示，并保留 LRC 文件下载。已移除旧的 [lrc_player] 短代码。
- * Version:           2.4.0
+ * Version:           1.0r24
  * Requires at least: 5.6
  * Requires PHP:      7.4
  * Author:            thriken
